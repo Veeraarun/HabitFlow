@@ -11,6 +11,7 @@ import {
   saveCompletion,
   deleteCompletion,
   deleteHabit,
+  claimGuestData,
 } from "../db/database";
 import { HabitsContext } from "./HabitsContext";
 import { getTodayDate } from "../utils/dates";
@@ -54,13 +55,31 @@ export function HabitsProvider({ children }) {
     // Guest data is stored locally with a null userId. Always load that
     // local data when no account is signed in instead of clearing the UI.
     // getHabits/getCompletions filter for anonymous records when userId is null.
-    if (!user) {
-      syncTriggeredRef.current = false;
-      refreshData(null);
-      return;
-    }
+    let cancelled = false;
+    setIsLoading(true);
 
-    refreshData(user.id);
+    const loadUserData = async () => {
+      try {
+        if (user) {
+          await claimGuestData(user.id);
+        }
+        if (!cancelled) {
+          await refreshData(user?.id || null);
+        }
+      } catch (error) {
+        console.error("Failed to prepare habit data:", error);
+        if (!cancelled) {
+          await refreshData(user?.id || null);
+        }
+      }
+    };
+
+    if (!user) syncTriggeredRef.current = false;
+    loadUserData();
+
+    return () => {
+      cancelled = true;
+    };
   }, [user, isAuthLoading, refreshData]);
 
   useEffect(() => {
