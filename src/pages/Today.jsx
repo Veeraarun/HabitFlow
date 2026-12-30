@@ -59,6 +59,17 @@ function Today({ openAddRequest = 0 }) {
   const completedCount = getCompletedHabitCount(datedHabits, completions, selectedDate);
   const totalCount = datedHabits.length;
   const percentage = totalCount === 0 ? 0 : Math.round((completedCount / totalCount) * 100);
+  const bestCurrentStreak = habitsWithProgress.reduce(
+    (best, habit) => Math.max(best, habit.currentStreak || 0),
+    0,
+  );
+  const activityStart = addDaysToDate(today, -6);
+  const weeklyActivity = completions.filter(
+    (completion) =>
+      completion.completed === true &&
+      completion.date >= activityStart &&
+      completion.date <= today,
+  ).length;
 
   const formattedDate = new Intl.DateTimeFormat(undefined, {
     weekday: "long",
@@ -101,7 +112,8 @@ function Today({ openAddRequest = 0 }) {
 
   return (
     <>
-      <div className="space-y-6">
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(260px,0.85fr)_minmax(0,1.5fr)]">
+        <div className="space-y-6">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-gray-400">
             Daily
@@ -177,6 +189,18 @@ function Today({ openAddRequest = 0 }) {
             </div>
           )}
         </section>
+
+        <section className="grid grid-cols-2 gap-3" aria-label="Habit activity overview">
+          <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
+            <p className="text-xs font-medium uppercase tracking-wide text-gray-400">Best current streak</p>
+            <p className="mt-2 text-2xl font-bold tabular-nums text-gray-900">{bestCurrentStreak} <span className="text-sm font-medium text-gray-500">days</span></p>
+          </div>
+          <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
+            <p className="text-xs font-medium uppercase tracking-wide text-gray-400">Last 7 days</p>
+            <p className="mt-2 text-2xl font-bold tabular-nums text-gray-900">{weeklyActivity} <span className="text-sm font-medium text-gray-500">done</span></p>
+          </div>
+        </section>
+        </div>
 
         <div className="flex flex-col gap-4">
           <HabitList
