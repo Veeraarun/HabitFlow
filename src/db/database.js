@@ -5,8 +5,11 @@ const COMPLETIONS_STORE = "completions";
 const REMINDERS_STORE = "reminders";
 const SYNC_QUEUE_STORE = "sync_queue";
 
+let databasePromise = null;
+
 function openDatabase() {
-  return new Promise((resolve, reject) => {
+  if (databasePromise) return databasePromise;
+  databasePromise = new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
 
     request.onupgradeneeded = (event) => {
@@ -101,13 +104,25 @@ function openDatabase() {
     };
 
     request.onsuccess = () => {
-      resolve(request.result);
+      const db = request.result;
+      db.onversionchange = () => {
+        db.close();
+        databasePromise = null;
+      };
+      resolve(db);
     };
 
     request.onerror = () => {
+      databasePromise = null;
       reject(request.error);
     };
+
+    request.onblocked = () => {
+      databasePromise = null;
+      reject(new Error("HabitFlow database upgrade is blocked by another open tab."));
+    };
   });
+  return databasePromise;
 }
 
 export async function getHabits(userId) {
@@ -120,15 +135,13 @@ export async function getHabits(userId) {
     );
 
     const store = transaction.objectStore(HABITS_STORE);
-    const request = store.getAll();
+    const request = userId
+      ? store.index("userId").getAll(userId)
+      : store.getAll();
 
     request.onsuccess = () => {
       const habits = request.result;
-      if (userId) {
-        resolve(habits.filter((h) => h.userId === userId));
-      } else {
-        resolve(habits.filter((h) => !h.userId));
-      }
+      resolve(userId ? habits : habits.filter((h) => !h.userId));
     };
 
     request.onerror = () => {
@@ -236,15 +249,13 @@ export async function getCompletions(userId) {
       COMPLETIONS_STORE
     );
 
-    const request = store.getAll();
+    const request = userId
+      ? store.index("userId").getAll(userId)
+      : store.getAll();
 
     request.onsuccess = () => {
       const completions = request.result;
-      if (userId) {
-        resolve(completions.filter((c) => c.userId === userId));
-      } else {
-        resolve(completions.filter((c) => !c.userId));
-      }
+      resolve(userId ? completions : completions.filter((c) => !c.userId));
     };
 
     request.onerror = () => {
