@@ -146,14 +146,14 @@ export async function saveHabit(habit) {
   });
 }
 
-export async function deleteHabit(id) {
+export async function deleteHabit(id, syncOperation = null) {
   const db = await openDatabase();
 
   return new Promise((resolve, reject) => {
-    const transaction = db.transaction(
-      [HABITS_STORE, COMPLETIONS_STORE, REMINDERS_STORE],
-      "readwrite"
-    );
+    const stores = [HABITS_STORE, COMPLETIONS_STORE, REMINDERS_STORE];
+    if (syncOperation) stores.push(SYNC_QUEUE_STORE);
+
+    const transaction = db.transaction(stores, "readwrite");
 
     transaction.oncomplete = () => {
       resolve();
@@ -191,6 +191,12 @@ export async function deleteHabit(id) {
         cursor.continue();
       }
     };
+
+    // Commit the deletion and its cloud-sync intent atomically. If the
+    // browser closes mid-operation, both changes persist or neither does.
+    if (syncOperation) {
+      transaction.objectStore(SYNC_QUEUE_STORE).put(syncOperation);
+    }
   });
 }
 
