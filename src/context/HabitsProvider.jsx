@@ -289,7 +289,7 @@ export function HabitsProvider({ children }) {
 
     setHabits((items) => items.filter((item) => item.id !== habitId));
     setCompletions((items) =>
-      items.filter((item) => item.habitId === habitId),
+      items.filter((item) => String(item.habitId) !== String(habitId)),
     );
 
     try {
