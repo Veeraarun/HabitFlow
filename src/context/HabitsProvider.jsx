@@ -122,7 +122,7 @@ export function HabitsProvider({ children }) {
       userId: user?.id || null,
       ...habitData,
       active: true,
-      createdAt: getTodayDate(),
+      createdAt: habitData.createdAt || getTodayDate(),
       updatedAt: now,
       deletedAt: null,
     };
