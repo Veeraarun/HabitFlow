@@ -146,7 +146,6 @@ export function HabitsProvider({ children }) {
   }, [user]);
 
   const updateHabit = useCallback(async (habitData) => {
-    const previousHabits = habits;
     const now = new Date().toISOString();
     const localHabits = await getHabits(user?.id);
     const existingHabit = localHabits.find((h) => String(h.id) === String(habitData.id));
@@ -176,11 +175,10 @@ export function HabitsProvider({ children }) {
         String(habit.id) === String(updated.id) ? updated : habit
       ));
     } catch (error) {
-      setHabits(previousHabits);
       console.error("Failed to save edited habit:", error);
       throw error;
     }
-  }, [habits, user]);
+  }, [user]);
 
   const toggleCompletion = useCallback(async (habitId, date) => {
     const completionId = `${habitId}-${date}`;
@@ -218,7 +216,6 @@ export function HabitsProvider({ children }) {
       }
     } catch (error) {
       console.error("Failed to save completion:", error);
-      throw error;
     } finally {
       inFlightKeys.current.delete(completionId);
     }
