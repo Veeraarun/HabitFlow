@@ -1,5 +1,5 @@
 const DB_NAME = "habitflow";
-const DB_VERSION = 6;
+const DB_VERSION = 7;
 const HABITS_STORE = "habits";
 const COMPLETIONS_STORE = "completions";
 const REMINDERS_STORE = "reminders";
@@ -75,6 +75,16 @@ function openDatabase() {
         store.createIndex("createdAt", "createdAt", {
           unique: false,
         });
+      }
+
+      // Clean-start reset for the rebuild. The user explicitly approved
+      // discarding all previous HabitFlow habits, history, reminders and
+      // queued sync operations. Authentication sessions are not affected.
+      if (event.oldVersion < 7) {
+        transaction.objectStore(HABITS_STORE).clear();
+        transaction.objectStore(COMPLETIONS_STORE).clear();
+        transaction.objectStore(REMINDERS_STORE).clear();
+        transaction.objectStore(SYNC_QUEUE_STORE).clear();
       }
 
       // Version 3 makes completion records the only completion source of truth.
