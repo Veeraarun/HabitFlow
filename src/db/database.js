@@ -274,6 +274,86 @@ export async function getCompletions(userId) {
   });
 }
 
+export async function claimGuestData(userId) {
+  if (!userId) return { habits: 0, completions: 0 };
+  const db = await openDatabase();
+
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(
+      [HABITS_STORE, COMPLETIONS_STORE, SYNC_QUEUE_STORE],
+      "readwrite",
+    );
+    const habitsStore = transaction.objectStore(HABITS_STORE);
+    const completionsStore = transaction.objectStore(COMPLETIONS_STORE);
+    const syncStore = transaction.objectStore(SYNC_QUEUE_STORE);
+    const habitsRequest = habitsStore.getAll();
+    const completionsRequest = completionsStore.getAll();
+
+    let guestHabits = null;
+    let guestCompletions = null;
+    let migratedHabitCount = 0;
+    let migratedCompletionCount = 0;
+    let migrationStarted = false;
+
+    const migrateWhenReady = () => {
+      if (migrationStarted || !guestHabits || !guestCompletions) return;
+      migrationStarted = true;
+
+      const guestHabitIds = new Set(guestHabits.map((habit) => String(habit.id)));
+      const now = new Date().toISOString();
+
+      for (const habit of guestHabits) {
+        const migratedHabit = { ...habit, userId };
+        habitsStore.put(migratedHabit);
+        syncStore.put({
+          id: crypto.randomUUID(),
+          type: "create_habit",
+          entityType: "habit",
+          entityId: String(habit.id),
+          userId,
+          payload: migratedHabit,
+          createdAt: now,
+          attempts: 0,
+        });
+        migratedHabitCount += 1;
+      }
+
+      for (const completion of guestCompletions) {
+        if (!guestHabitIds.has(String(completion.habitId))) continue;
+
+        const migratedCompletion = { ...completion, userId };
+        completionsStore.put(migratedCompletion);
+        syncStore.put({
+          id: crypto.randomUUID(),
+          type: "create_completion",
+          entityType: "completion",
+          entityId: String(completion.id),
+          userId,
+          payload: migratedCompletion,
+          createdAt: now,
+          attempts: 0,
+        });
+        migratedCompletionCount += 1;
+      }
+    };
+
+    habitsRequest.onsuccess = () => {
+      guestHabits = habitsRequest.result.filter((habit) => !habit.userId);
+      migrateWhenReady();
+    };
+    completionsRequest.onsuccess = () => {
+      guestCompletions = completionsRequest.result.filter((completion) => !completion.userId);
+      migrateWhenReady();
+    };
+
+    transaction.oncomplete = () => {
+      resolve({ habits: migratedHabitCount, completions: migratedCompletionCount });
+    };
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error || new Error("Guest data migration aborted"));
+  });
+}
+
 export async function deleteCompletion(habitId, date, syncOperation = null) {
   const db = await openDatabase();
   const stores = [COMPLETIONS_STORE];
