@@ -1,3 +1,4 @@
+import { supabase } from "./supabase";
 import {
   getCompletions,
   getHabits,
@@ -15,18 +16,26 @@ import {
 } from "../utils/notifications";
 
 let intervalId = null;
+let reminderCheckInProgress = false;
 
 export async function checkReminders() {
-  const today = getTodayDate();
-  const now = new Date();
-  const currentHHMM = getCurrentHHMM(now);
+  if (reminderCheckInProgress) return;
+  reminderCheckInProgress = true;
 
-  const [habits, completions, reminderRecords] =
-    await Promise.all([
-      getHabits(),
-      getCompletions(),
-      getReminderRecords(),
-    ]);
+  try {
+    const today = getTodayDate();
+    const now = new Date();
+    const currentHHMM = getCurrentHHMM(now);
+    const { data: { user } } = supabase
+      ? await supabase.auth.getUser()
+      : { data: { user: null } };
+
+    const [habits, completions, reminderRecords] =
+      await Promise.all([
+        getHabits(user?.id),
+        getCompletions(user?.id),
+        getReminderRecords(),
+      ]);
 
   const due = getDueReminderHabits({
     habits,
@@ -36,35 +45,40 @@ export async function checkReminders() {
     currentHHMM,
   });
 
-  for (const { habit, key } of due) {
-    const permission = getNotificationPermission();
+    for (const { habit, key } of due) {
+      const permission = getNotificationPermission();
 
-    if (permission !== "granted") {
-      continue;
+      if (permission !== "granted") {
+        continue;
+      }
+
+      const reminderTime = habit.reminder?.time;
+
+      if (!reminderTime) {
+        continue;
+      }
+
+      try {
+        await showHabitReminderNotification(habit);
+
+        await saveReminderRecord({
+          key,
+          habitId: habit.id,
+          date: today,
+          time: reminderTime,
+          deliveredAt: new Date().toISOString(),
+        });
+      } catch (error) {
+        console.error(
+          `Failed to deliver reminder for habit "${habit.name}":`,
+          error,
+        );
+      }
     }
-
-    const reminderTime = habit.reminder?.time;
-
-    if (!reminderTime) {
-      continue;
-    }
-
-    try {
-      await showHabitReminderNotification(habit);
-
-      await saveReminderRecord({
-        key,
-        habitId: habit.id,
-        date: today,
-        time: reminderTime,
-        deliveredAt: new Date().toISOString(),
-      });
-    } catch (error) {
-      console.error(
-        `Failed to deliver reminder for habit "${habit.name}":`,
-        error,
-      );
-    }
+  } catch (error) {
+    console.error("Failed to check habit reminders:", error);
+  } finally {
+    reminderCheckInProgress = false;
   }
 }
 
