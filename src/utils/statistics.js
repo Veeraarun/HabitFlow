@@ -1,4 +1,4 @@
-import { getExpectedCompletions } from "./frequency";
+import { getExpectedCompletions } from "./frequency.js";
 
 export function calculateCompletionRate(completed, total) {
   if (total === 0) {
