@@ -166,6 +166,16 @@ async function processDeleteHabit(operation, userId, localToCloudMap) {
       return { success: false, retryable: true, error: error.message };
     }
 
+    const { error: completionError } = await supabase
+      .from("completions")
+      .delete()
+      .eq("habit_id", cloudId)
+      .eq("user_id", userId);
+
+    if (completionError) {
+      return { success: false, retryable: true, error: completionError.message };
+    }
+
     localToCloudMap.delete(habit.id);
   }
 
