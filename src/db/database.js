@@ -1,5 +1,5 @@
 const DB_NAME = "habitflow";
-const DB_VERSION = 5;
+const DB_VERSION = 6;
 const HABITS_STORE = "habits";
 const COMPLETIONS_STORE = "completions";
 const REMINDERS_STORE = "reminders";
@@ -44,6 +44,20 @@ function openDatabase() {
         db.createObjectStore(REMINDERS_STORE, {
           keyPath: "key",
         });
+      }
+
+      if (db.objectStoreNames.contains(HABITS_STORE)) {
+        const habitsStore = transaction.objectStore(HABITS_STORE);
+        if (!habitsStore.indexNames.contains("userId")) {
+          habitsStore.createIndex("userId", "userId", { unique: false });
+        }
+      }
+
+      if (db.objectStoreNames.contains(COMPLETIONS_STORE)) {
+        const completionsStore = transaction.objectStore(COMPLETIONS_STORE);
+        if (!completionsStore.indexNames.contains("userId")) {
+          completionsStore.createIndex("userId", "userId", { unique: false });
+        }
       }
 
       if (!db.objectStoreNames.contains(SYNC_QUEUE_STORE)) {
@@ -123,26 +137,19 @@ export async function getHabits(userId) {
   });
 }
 
-export async function saveHabit(habit) {
+export async function saveHabit(habit, syncOperation = null) {
   const db = await openDatabase();
+  const stores = [HABITS_STORE];
+  if (syncOperation) stores.push(SYNC_QUEUE_STORE);
 
   return new Promise((resolve, reject) => {
-    const transaction = db.transaction(
-      HABITS_STORE,
-      "readwrite"
-    );
+    const transaction = db.transaction(stores, "readwrite");
+    transaction.objectStore(HABITS_STORE).put(habit);
+    if (syncOperation) transaction.objectStore(SYNC_QUEUE_STORE).put(syncOperation);
 
-    const store = transaction.objectStore(HABITS_STORE);
-
-    store.put(habit);
-
-    transaction.oncomplete = () => {
-      resolve(habit);
-    };
-
-    transaction.onerror = () => {
-      reject(transaction.error);
-    };
+    transaction.oncomplete = () => resolve(habit);
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error || new Error("Habit save aborted"));
   });
 }
 
@@ -200,28 +207,19 @@ export async function deleteHabit(id, syncOperation = null) {
   });
 }
 
-export async function saveCompletion(completion) {
+export async function saveCompletion(completion, syncOperation = null) {
   const db = await openDatabase();
+  const stores = [COMPLETIONS_STORE];
+  if (syncOperation) stores.push(SYNC_QUEUE_STORE);
 
   return new Promise((resolve, reject) => {
-    const transaction = db.transaction(
-      COMPLETIONS_STORE,
-      "readwrite"
-    );
+    const transaction = db.transaction(stores, "readwrite");
+    transaction.objectStore(COMPLETIONS_STORE).put(completion);
+    if (syncOperation) transaction.objectStore(SYNC_QUEUE_STORE).put(syncOperation);
 
-    const store = transaction.objectStore(
-      COMPLETIONS_STORE
-    );
-
-    store.put(completion);
-
-    transaction.oncomplete = () => {
-      resolve(completion);
-    };
-
-    transaction.onerror = () => {
-      reject(transaction.error);
-    };
+    transaction.oncomplete = () => resolve(completion);
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error || new Error("Completion save aborted"));
   });
 }
 
@@ -255,33 +253,19 @@ export async function getCompletions(userId) {
   });
 }
 
-export async function deleteCompletion(
-  habitId,
-  date
-) {
+export async function deleteCompletion(habitId, date, syncOperation = null) {
   const db = await openDatabase();
+  const stores = [COMPLETIONS_STORE];
+  if (syncOperation) stores.push(SYNC_QUEUE_STORE);
 
   return new Promise((resolve, reject) => {
-    const transaction = db.transaction(
-      COMPLETIONS_STORE,
-      "readwrite"
-    );
+    const transaction = db.transaction(stores, "readwrite");
+    transaction.objectStore(COMPLETIONS_STORE).delete(`${habitId}-${date}`);
+    if (syncOperation) transaction.objectStore(SYNC_QUEUE_STORE).put(syncOperation);
 
-    const store = transaction.objectStore(
-      COMPLETIONS_STORE
-    );
-
-    const id = `${habitId}-${date}`;
-
-    store.delete(id);
-
-    transaction.oncomplete = () => {
-      resolve();
-    };
-
-    transaction.onerror = () => {
-      reject(transaction.error);
-    };
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error || new Error("Completion delete aborted"));
   });
 }
 
