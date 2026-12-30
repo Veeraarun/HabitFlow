@@ -49,7 +49,7 @@ function Statistics() {
 
   const habitPerformance = activeHabits.map((habit) => {
     const startDate = habit.createdAt?.slice(0, 10) || today;
-    const summary = getRangeSummary([habit], startDate, today);
+    const summary = getRangeSummary([habit], completions, startDate, today);
 
     return {
       ...habit,
