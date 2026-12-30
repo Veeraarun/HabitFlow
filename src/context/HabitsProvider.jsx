@@ -52,11 +52,12 @@ export function HabitsProvider({ children }) {
   useEffect(() => {
     if (isAuthLoading) return;
 
+    // Guest data is stored locally with a null userId. Always load that
+    // local data when no account is signed in instead of clearing the UI.
+    // getHabits/getCompletions filter for anonymous records when userId is null.
     if (!user) {
-      setHabits([]);
-      setCompletions([]);
-      setIsLoading(false);
       syncTriggeredRef.current = false;
+      refreshData(null);
       return;
     }
 
