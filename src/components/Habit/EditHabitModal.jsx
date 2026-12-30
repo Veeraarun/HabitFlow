@@ -37,9 +37,6 @@ function EditHabitModal({ habit, isOpen, onClose, onSave }) {
     onSave({
       id: habit.id,
       name: trimmedName,
-      frequency: {
-        type: "daily",
-      },
       reminder: {
         enabled: reminderEnabled,
         time: reminderEnabled ? reminderTime : null,
