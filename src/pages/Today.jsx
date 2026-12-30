@@ -204,6 +204,7 @@ function Today({ openAddRequest = 0 }) {
         isOpen={isAddModalOpen}
         onClose={() => setIsAddModalOpen(false)}
         onAdd={addHabit}
+        startDate={selectedDate}
       />
 
       <EditHabitModal
