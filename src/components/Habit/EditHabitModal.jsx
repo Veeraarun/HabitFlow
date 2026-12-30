@@ -5,6 +5,7 @@ function EditHabitModal({ habit, isOpen, onClose, onSave }) {
   const [icon, setIcon] = useState("");
   const [reminderEnabled, setReminderEnabled] = useState(false);
   const [reminderTime, setReminderTime] = useState("20:00");
+  const [submitError, setSubmitError] = useState("");
 
   useEffect(() => {
     if (habit) {
@@ -25,26 +26,26 @@ function EditHabitModal({ habit, isOpen, onClose, onSave }) {
     return null;
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-
     const trimmedName = name.trim();
+    if (!trimmedName) return;
 
-    if (!trimmedName) {
-      return;
+    setSubmitError("");
+    try {
+      await onSave({
+        id: habit.id,
+        name: trimmedName,
+        reminder: {
+          enabled: reminderEnabled,
+          time: reminderEnabled ? reminderTime : null,
+        },
+        icon: icon || "🎯",
+      });
+      onClose();
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : "Could not update this habit. Please try again.");
     }
-
-    onSave({
-      id: habit.id,
-      name: trimmedName,
-      reminder: {
-        enabled: reminderEnabled,
-        time: reminderEnabled ? reminderTime : null,
-      },
-      icon: icon || "🎯",
-    });
-
-    onClose();
   };
 
   return (
@@ -162,6 +163,8 @@ function EditHabitModal({ habit, isOpen, onClose, onSave }) {
               </div>
             )}
           </div>
+
+          {submitError && <p className="text-sm text-red-600" role="alert">{submitError}</p>}
 
           <div className="flex justify-end gap-3 pt-2">
             <button
