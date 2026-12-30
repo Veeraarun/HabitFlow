@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-function AddHabitModal({ isOpen, onClose, onAdd }) {
+function AddHabitModal({ isOpen, onClose, onAdd, startDate }) {
   const [name, setName] = useState("");
   const [icon, setIcon] = useState("🎯");
   const [reminderEnabled, setReminderEnabled] = useState(false);
@@ -41,6 +41,7 @@ function AddHabitModal({ isOpen, onClose, onAdd }) {
         enabled: reminderEnabled,
         time: reminderEnabled ? reminderTime : null,
       },
+      createdAt: startDate,
     });
 
     resetForm();
@@ -67,6 +68,9 @@ function AddHabitModal({ isOpen, onClose, onAdd }) {
 
             <p className="mt-1 text-sm text-gray-500">
               Add something you want to stay consistent with.
+            </p>
+            <p className="mt-1 text-xs text-gray-500">
+              Starts on {startDate}
             </p>
           </div>
 
