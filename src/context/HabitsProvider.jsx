@@ -11,7 +11,6 @@ import {
   saveCompletion,
   deleteCompletion,
   deleteHabit,
-  addSyncOperation,
 } from "../db/database";
 import { HabitsContext } from "./HabitsContext";
 import { getTodayDate } from "../utils/dates";
@@ -52,11 +51,12 @@ export function HabitsProvider({ children }) {
   useEffect(() => {
     if (isAuthLoading) return;
 
+    // Guest data is stored locally with a null userId. Always load that
+    // local data when no account is signed in instead of clearing the UI.
+    // getHabits/getCompletions filter for anonymous records when userId is null.
     if (!user) {
-      setHabits([]);
-      setCompletions([]);
-      setIsLoading(false);
       syncTriggeredRef.current = false;
+      refreshData(null);
       return;
     }
 
@@ -114,99 +114,78 @@ export function HabitsProvider({ children }) {
 
   const addHabit = useCallback(async (habitData) => {
     const now = new Date().toISOString();
-
     const habit = {
-      id: Date.now(),
+      id: Date.now() * 1000 + Math.floor(Math.random() * 1000),
       cloudId: null,
       userId: user?.id || null,
       ...habitData,
       active: true,
-      createdAt: getTodayDate(),
+      createdAt: habitData.createdAt || getTodayDate(),
       updatedAt: now,
       deletedAt: null,
     };
 
-    setHabits((items) => [...items, habit]);
+    const syncOperation = user ? {
+      id: crypto.randomUUID(),
+      type: "create_habit",
+      entityType: "habit",
+      entityId: String(habit.id),
+      userId: user.id,
+      payload: habit,
+      createdAt: now,
+      attempts: 0,
+    } : null;
 
     try {
-      await saveHabit(habit);
-
-      if (user) {
-        await addSyncOperation({
-          id: crypto.randomUUID(),
-          type: "create_habit",
-          entityType: "habit",
-          entityId: String(habit.id),
-          userId: user.id,
-          payload: habit,
-          createdAt: now,
-          attempts: 0,
-        });
-      }
+      await saveHabit(habit, syncOperation);
+      setHabits((items) => [...items, habit]);
     } catch (error) {
-      setHabits((items) => items.filter((item) => item.id !== habit.id));
       console.error("Failed to save new habit:", error);
+      throw error;
     }
   }, [user]);
 
   const updateHabit = useCallback(async (habitData) => {
-    const previousHabits = habits;
     const now = new Date().toISOString();
-
-    // Fetch the latest version from the database to avoid overwriting cloudId
     const localHabits = await getHabits(user?.id);
     const existingHabit = localHabits.find((h) => String(h.id) === String(habitData.id));
+    if (!existingHabit) return;
 
-    setHabits((items) =>
-      items.map((habit) =>
-        habit.id === habitData.id
-          ? {
-              ...habit,
-              ...habitData,
-              cloudId: existingHabit?.cloudId || habit.cloudId,
-              updatedAt: now,
-            }
-          : habit,
-      ),
-    );
+    const updated = {
+      ...existingHabit,
+      ...habitData,
+      cloudId: existingHabit.cloudId,
+      updatedAt: now,
+    };
+
+    const syncOperation = user ? {
+      id: crypto.randomUUID(),
+      type: "update_habit",
+      entityType: "habit",
+      entityId: String(updated.id),
+      userId: user.id,
+      payload: updated,
+      createdAt: now,
+      attempts: 0,
+    } : null;
 
     try {
-      const updated = {
-        ...(existingHabit || previousHabits.find((habit) => habit.id === habitData.id)),
-        ...habitData,
-        updatedAt: now,
-      };
-      await saveHabit(updated);
-
-      if (user) {
-        await addSyncOperation({
-          id: crypto.randomUUID(),
-          type: "update_habit",
-          entityType: "habit",
-          entityId: String(updated.id),
-          userId: user.id,
-          payload: updated,
-          createdAt: now,
-          attempts: 0,
-        });
-      }
+      await saveHabit(updated, syncOperation);
+      setHabits((items) => items.map((habit) =>
+        String(habit.id) === String(updated.id) ? updated : habit
+      ));
     } catch (error) {
-      setHabits(previousHabits);
       console.error("Failed to save edited habit:", error);
+      throw error;
     }
-  }, [habits, user]);
+  }, [user]);
 
   const toggleCompletion = useCallback(async (habitId, date) => {
     const completionId = `${habitId}-${date}`;
-
-    if (inFlightKeys.current.has(completionId)) {
-      return;
-    }
-
+    if (inFlightKeys.current.has(completionId)) return;
     inFlightKeys.current.add(completionId);
 
     const now = new Date().toISOString();
-
     const completion = {
       id: completionId,
       habitId,
@@ -215,62 +194,27 @@ export function HabitsProvider({ children }) {
       updatedAt: now,
       userId: user?.id || null,
     };
-
-    const wasCompleted = completions.some(
-      (item) => item.id === completionId,
-    );
-
-    setCompletions((items) =>
-      wasCompleted
-        ? items.filter((item) => item.id !== completionId)
-        : [...items, completion],
-    );
+    const wasCompleted = completions.some((item) => item.id === completionId);
+    const syncOperation = user ? {
+      id: crypto.randomUUID(),
+      type: wasCompleted ? "delete_completion" : "create_completion",
+      entityType: "completion",
+      entityId: completionId,
+      userId: user.id,
+      payload: wasCompleted ? { habitId, date } : completion,
+      createdAt: now,
+      attempts: 0,
+    } : null;
 
     try {
       if (wasCompleted) {
-        // Persist the sync operation BEFORE deleting from IndexedDB.
-        // This prevents syncFromCloud from restoring the completion
-        // from Supabase during the gap between the two operations.
-        if (user) {
-          await addSyncOperation({
-            id: crypto.randomUUID(),
-            type: "delete_completion",
-            entityType: "completion",
-            entityId: completionId,
-            userId: user.id,
-            payload: { habitId, date },
-            createdAt: now,
-            attempts: 0,
-          });
-        }
-
-        await deleteCompletion(habitId, date);
+        await deleteCompletion(habitId, date, syncOperation);
+        setCompletions((items) => items.filter((item) => item.id !== completionId));
       } else {
-        // Persist the sync operation BEFORE saving to IndexedDB.
-        // This prevents the cloud-merge cleanup from removing the
-        // completion (because it is not yet in Supabase) during the
-        // gap between the two operations.
-        if (user) {
-          await addSyncOperation({
-            id: crypto.randomUUID(),
-            type: "create_completion",
-            entityType: "completion",
-            entityId: completionId,
-            userId: user.id,
-            payload: completion,
-            createdAt: now,
-            attempts: 0,
-          });
-        }
-
-        await saveCompletion(completion);
+        await saveCompletion(completion, syncOperation);
+        setCompletions((items) => [...items.filter((item) => item.id !== completionId), completion]);
       }
     } catch (error) {
-      setCompletions((items) =>
-        wasCompleted
-          ? [...items, completion]
-          : items.filter((item) => item.id !== completionId),
-      );
       console.error("Failed to save completion:", error);
     } finally {
       inFlightKeys.current.delete(completionId);
@@ -289,28 +233,30 @@ export function HabitsProvider({ children }) {
 
     setHabits((items) => items.filter((item) => item.id !== habitId));
     setCompletions((items) =>
-      items.filter((item) => item.habitId === habitId),
+      items.filter((item) => String(item.habitId) !== String(habitId)),
     );
 
     try {
-      await deleteHabit(habitId);
+      const syncOperation = user
+        ? {
+            id: crypto.randomUUID(),
+            type: "delete_habit",
+            entityType: "habit",
+            entityId: String(habitId),
+            userId: user.id,
+            payload: {
+              habit: habitToDelete,
+              completions: completionsToDelete,
+              deletedAt: now,
+            },
+            createdAt: now,
+            attempts: 0,
+          }
+        : null;
 
-      if (user) {
-        await addSyncOperation({
-          id: crypto.randomUUID(),
-          type: "delete_habit",
-          entityType: "habit",
-          entityId: String(habitId),
-          userId: user.id,
-          payload: {
-            habit: habitToDelete,
-            completions: completionsToDelete,
-            deletedAt: now,
-          },
-          createdAt: now,
-          attempts: 0,
-        });
-      }
+      // Keep the local deletion and its pending cloud operation in one
+      // IndexedDB transaction so a reload cannot lose the delete intent.
+      await deleteHabit(habitId, syncOperation);
     } catch (error) {
       setHabits(previousHabits);
       setCompletions(previousCompletions);

@@ -1,16 +1,18 @@
 import { useState } from "react";
 
-function AddHabitModal({ isOpen, onClose, onAdd }) {
+function AddHabitModal({ isOpen, onClose, onAdd, startDate }) {
   const [name, setName] = useState("");
   const [icon, setIcon] = useState("🎯");
   const [reminderEnabled, setReminderEnabled] = useState(false);
   const [reminderTime, setReminderTime] = useState("20:00");
+  const [submitError, setSubmitError] = useState("");
 
   const resetForm = () => {
     setName("");
     setIcon(String.fromCodePoint(0x1f3af));
     setReminderEnabled(false);
     setReminderTime("20:00");
+    setSubmitError("");
   };
 
   const handleClose = () => {
@@ -22,29 +24,28 @@ function AddHabitModal({ isOpen, onClose, onAdd }) {
     return null;
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-
     const trimmedName = name.trim();
+    if (!trimmedName) return;
 
-    if (!trimmedName) {
-      return;
+    setSubmitError("");
+    try {
+      await onAdd({
+        name: trimmedName,
+        icon,
+        frequency: { type: "daily" },
+        reminder: {
+          enabled: reminderEnabled,
+          time: reminderEnabled ? reminderTime : null,
+        },
+        createdAt: startDate,
+      });
+      resetForm();
+      onClose();
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : "Could not save this habit. Please try again.");
     }
-
-    onAdd({
-      name: trimmedName,
-      icon,
-      frequency: {
-        type: "daily",
-      },
-      reminder: {
-        enabled: reminderEnabled,
-        time: reminderEnabled ? reminderTime : null,
-      },
-    });
-
-    resetForm();
-    onClose();
   };
 
   return (
@@ -67,6 +68,9 @@ function AddHabitModal({ isOpen, onClose, onAdd }) {
 
             <p className="mt-1 text-sm text-gray-500">
               Add something you want to stay consistent with.
+            </p>
+            <p className="mt-1 text-xs text-gray-500">
+              Starts on {startDate}
             </p>
           </div>
 
@@ -168,6 +172,8 @@ function AddHabitModal({ isOpen, onClose, onAdd }) {
               </div>
             )}
           </div>
+
+          {submitError && <p className="text-sm text-red-600" role="alert">{submitError}</p>}
 
           {/* Actions */}
           <div className="flex justify-end gap-3 pt-2">

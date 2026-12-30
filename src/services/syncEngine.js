@@ -6,7 +6,6 @@ import {
   getHabits,
   getCompletions,
   saveHabit,
-  getPendingOperationsForEntity,
   saveHabitFromCloud,
   saveCompletionFromCloud,
   deleteHabitFromCloud,
@@ -166,6 +165,16 @@ async function processDeleteHabit(operation, userId, localToCloudMap) {
       return { success: false, retryable: true, error: error.message };
     }
 
+    const { error: completionError } = await supabase
+      .from("completions")
+      .delete()
+      .eq("habit_id", cloudId)
+      .eq("user_id", userId);
+
+    if (completionError) {
+      return { success: false, retryable: true, error: completionError.message };
+    }
+
     localToCloudMap.delete(habit.id);
   }
 
@@ -308,88 +317,94 @@ function isTimestampNewer(newTimestamp, oldTimestamp) {
   return newDate > oldDate;
 }
 
+function getNewestOperationsByEntity(operations, entityType) {
+  const newestByEntity = new Map();
+
+  for (const operation of operations) {
+    if (operation.entityType !== entityType) continue;
+
+    const key = String(operation.entityId);
+    const current = newestByEntity.get(key);
+    const operationTime = new Date(operation.createdAt).getTime();
+    const currentTime = current ? new Date(current.createdAt).getTime() : -Infinity;
+
+    if (
+      !current ||
+      operationTime > currentTime ||
+      (operationTime === currentTime && String(operation.id) > String(current.id))
+    ) {
+      newestByEntity.set(key, operation);
+    }
+  }
+
+  return newestByEntity;
+}
+
 async function mergeHabitsFromCloud(userId, localToCloudMap) {
   const { data: cloudHabits, error } = await supabase
     .from("habits")
     .select("*")
     .eq("user_id", userId);
 
-  if (error) {
-    throw new Error(`Failed to fetch cloud habits: ${error.message}`);
-  }
+  if (error) throw new Error(`Failed to fetch cloud habits: ${error.message}`);
 
-  const localHabits = await getHabits(userId);
+  const [localHabits, pendingOperations] = await Promise.all([
+    getHabits(userId),
+    getSyncOperations(),
+  ]);
+  const localHabitById = new Map(localHabits.map((habit) => [String(habit.id), habit]));
+  const localHabitByCloudId = new Map(
+    localHabits.filter((habit) => habit.cloudId).map((habit) => [habit.cloudId, habit]),
+  );
+  const pendingHabitChanges = new Set(
+    pendingOperations
+      .filter((operation) =>
+        operation.entityType === "habit" &&
+        (operation.type === "create_habit" || operation.type === "update_habit") &&
+        operation.userId === userId
+      )
+      .map((operation) => String(operation.entityId)),
+  );
+
   const habitsToInsert = [];
   const habitsToUpdate = [];
   const habitsToMarkDeleted = [];
 
   for (const cloudHabit of cloudHabits) {
-    let localHabit = null;
-
-    if (cloudHabit.local_id) {
-      localHabit = localHabits.find((h) => String(h.id) === String(cloudHabit.local_id));
-    }
-
-    if (!localHabit && cloudHabit.id) {
-      localHabit = localHabits.find((h) => h.cloudId === cloudHabit.id);
-    }
+    const localHabit =
+      localHabitById.get(String(cloudHabit.local_id)) ||
+      localHabitByCloudId.get(cloudHabit.id) ||
+      null;
 
     if (cloudHabit.deleted_at) {
-      if (localHabit && !localHabit.deletedAt) {
-        const pendingOps = await getPendingOperationsForEntity(
-          "habit",
-          localHabit.id
-        );
-
-        const hasPendingUpdate = pendingOps.some(
-          (op) => op.type === "update_habit" || op.type === "create_habit"
-        );
-
-        if (!hasPendingUpdate) {
-          habitsToMarkDeleted.push(localHabit.id);
-        }
+      if (
+        localHabit &&
+        !localHabit.deletedAt &&
+        !pendingHabitChanges.has(String(localHabit.id))
+      ) {
+        habitsToMarkDeleted.push(localHabit.id);
       }
       continue;
     }
 
     if (!localHabit) {
-      const localHabitConverted = cloudHabitToLocalHabit(cloudHabit, userId);
-      habitsToInsert.push(localHabitConverted);
-      localToCloudMap.set(cloudHabit.local_id, cloudHabit.id);
-    } else {
-      localToCloudMap.set(localHabit.id, cloudHabit.id);
+      const converted = cloudHabitToLocalHabit(cloudHabit, userId);
+      habitsToInsert.push(converted);
+      localToCloudMap.set(converted.id, cloudHabit.id);
+      continue;
+    }
 
-      const pendingOps = await getPendingOperationsForEntity(
-        "habit",
-        localHabit.id
-      );
+    localToCloudMap.set(localHabit.id, cloudHabit.id);
+    if (pendingHabitChanges.has(String(localHabit.id))) continue;
 
-      const hasPendingLocalChange = pendingOps.some(
-        (op) => op.type === "update_habit" || op.type === "create_habit"
-      );
-
-      if (hasPendingLocalChange) {
-        continue;
-      }
-
-      if (isTimestampNewer(cloudHabit.updated_at, localHabit.updatedAt)) {
-        const updatedHabit = cloudHabitToLocalHabit(cloudHabit, userId);
-        habitsToUpdate.push(updatedHabit);
-      }
+    if (isTimestampNewer(cloudHabit.updated_at, localHabit.updatedAt)) {
+      habitsToUpdate.push(cloudHabitToLocalHabit(cloudHabit, userId));
     }
   }
 
-  for (const habit of habitsToInsert) {
-    await saveHabitFromCloud(habit);
-  }
-
-  for (const habit of habitsToUpdate) {
-    await saveHabitFromCloud(habit);
-  }
-
-  for (const localId of habitsToMarkDeleted) {
-    await deleteHabitFromCloud(localId);
-  }
+  for (const habit of habitsToInsert) await saveHabitFromCloud(habit);
+  for (const habit of habitsToUpdate) await saveHabitFromCloud(habit);
+  for (const localId of habitsToMarkDeleted) await deleteHabitFromCloud(localId);
 
   return {
     inserted: habitsToInsert.length,
@@ -404,12 +419,13 @@ async function mergeCompletionsFromCloud(userId, localToCloudMap) {
     .select("*")
     .eq("user_id", userId);
 
-  if (error) {
-    throw new Error(`Failed to fetch cloud completions: ${error.message}`);
-  }
+  if (error) throw new Error(`Failed to fetch cloud completions: ${error.message}`);
 
-  const localCompletions = await getCompletions(userId);
-  const localHabits = await getHabits(userId);
+  const [localCompletions, localHabits, pendingOperations] = await Promise.all([
+    getCompletions(userId),
+    getHabits(userId),
+    getSyncOperations(),
+  ]);
 
   const cloudToLocalHabitMap = new Map();
   for (const [localId, cloudId] of localToCloudMap.entries()) {
@@ -421,72 +437,43 @@ async function mergeCompletionsFromCloud(userId, localToCloudMap) {
     }
   }
 
+  const localHabitById = new Map(localHabits.map((habit) => [String(habit.id), habit]));
+  const localCompletionById = new Map(
+    localCompletions.map((completion) => [String(completion.id), completion]),
+  );
+  const newestCompletionOperations = getNewestOperationsByEntity(
+    pendingOperations.filter((operation) => operation.userId === userId),
+    "completion",
+  );
   const completionsToInsert = [];
+  const cloudCompletionIds = new Set();
 
   for (const cloudCompletion of cloudCompletions) {
     const localHabitId = cloudToLocalHabitMap.get(cloudCompletion.habit_id);
+    if (localHabitId == null) continue;
 
-    if (!localHabitId) {
-      continue;
-    }
-
-    const localHabit = localHabits.find((h) => h.id === localHabitId);
-    if (!localHabit || localHabit.deletedAt) {
-      continue;
-    }
+    const localHabit = localHabitById.get(String(localHabitId));
+    if (!localHabit || localHabit.deletedAt) continue;
 
     const localCompletionId = `${localHabitId}-${cloudCompletion.date}`;
+    cloudCompletionIds.add(localCompletionId);
 
-    // Unified pending ops check: find the NEWEST pending operation for
-    // this completion key. The user's latest action determines behavior.
-    const pendingOpsForCompletion = await getPendingOperationsForEntity(
-      "completion",
-      localCompletionId
-    );
-
-    let newestPendingOp = null;
-    for (const op of pendingOpsForCompletion) {
-      const timeOp = new Date(op.createdAt).getTime();
-      const timeNewest = newestPendingOp ? new Date(newestPendingOp.createdAt).getTime() : 0;
-      if (!newestPendingOp || timeOp > timeNewest || (timeOp === timeNewest && op.id > newestPendingOp.id)) {
-        newestPendingOp = op;
-      }
+    const newestOperation = newestCompletionOperations.get(localCompletionId);
+    if (
+      newestOperation?.type === "delete_completion" ||
+      newestOperation?.type === "create_completion"
+    ) {
+      continue;
     }
 
-    if (newestPendingOp) {
-      if (newestPendingOp.type === "delete_completion") {
-        // User's latest action is delete → do not restore the cloud record
-        continue;
-      }
-      if (newestPendingOp.type === "create_completion") {
-        // User's latest action is create → skip the cloud record;
-        // the pending create will be sent when processSyncQueue runs
-        continue;
-      }
-    }
-
-    const existingCompletion = localCompletions.find(
-      (c) => c.id === localCompletionId
-    );
-
-    if (existingCompletion) {
-      if (
-        isTimestampNewer(cloudCompletion.updated_at, existingCompletion.updatedAt)
-      ) {
-        const updatedCompletion = cloudCompletionToLocalCompletion(
-          cloudCompletion,
-          localHabitId,
-          userId
-        );
-        completionsToInsert.push(updatedCompletion);
-      }
-    } else {
-      const newCompletion = cloudCompletionToLocalCompletion(
-        cloudCompletion,
-        localHabitId,
-        userId
+    const existingCompletion = localCompletionById.get(localCompletionId);
+    if (
+      !existingCompletion ||
+      isTimestampNewer(cloudCompletion.updated_at, existingCompletion.updatedAt)
+    ) {
+      completionsToInsert.push(
+        cloudCompletionToLocalCompletion(cloudCompletion, localHabitId, userId),
       );
-      completionsToInsert.push(newCompletion);
     }
   }
 
@@ -494,55 +481,22 @@ async function mergeCompletionsFromCloud(userId, localToCloudMap) {
     await saveCompletionFromCloud(completion);
   }
 
-  // Clean up stale local completions that no longer exist in Supabase.
-  // Build a set of cloud completion IDs (mapped to local IDs).
-  const cloudCompletionIds = new Set();
-  for (const cloudCompletion of cloudCompletions) {
-    const localHabitId = cloudToLocalHabitMap.get(cloudCompletion.habit_id);
-    if (localHabitId) {
-      cloudCompletionIds.add(`${localHabitId}-${cloudCompletion.date}`);
-    }
-  }
-
-  // Remove local completions that are absent from the cloud,
-  // unless a pending sync operation indicates the cloud has
-  // not yet caught up with an offline action.
   const localCompletionsToRemove = localCompletions.filter(
-    (c) => !cloudCompletionIds.has(c.id)
+    (completion) => !cloudCompletionIds.has(String(completion.id)),
   );
+
   for (const localCompletion of localCompletionsToRemove) {
-    // Unified pending ops check: find the NEWEST pending operation for
-    // this completion key. Only protect the local completion when the
-    // user's latest action is "create" (cloud hasn't caught up yet).
-    const pendingOps = await getPendingOperationsForEntity(
-      "completion",
-      localCompletion.id
-    );
+    const newestOperation = newestCompletionOperations.get(String(localCompletion.id));
+    if (newestOperation?.type === "create_completion") continue;
 
-    let newestPendingOp = null;
-    for (const op of pendingOps) {
-      const timeOp = new Date(op.createdAt).getTime();
-      const timeNewest = newestPendingOp ? new Date(newestPendingOp.createdAt).getTime() : 0;
-      if (!newestPendingOp || timeOp > timeNewest || (timeOp === timeNewest && op.id > newestPendingOp.id)) {
-        newestPendingOp = op;
-      }
-    }
-
-    if (newestPendingOp && newestPendingOp.type === "create_completion") {
-      // User's latest action is create → preserve local completion.
-      // The pending create will be sent to cloud when processSyncQueue runs.
-      continue;
-    }
-
-    // Remove local completion if:
-    // - No pending ops (cloud no longer has it)
-    // - Newest pending op is delete_completion (user's latest action was delete)
     await deleteCompletion(localCompletion.habitId, localCompletion.date);
   }
 
   return {
     inserted: completionsToInsert.length,
-    removed: localCompletionsToRemove.length,
+    removed: localCompletionsToRemove.filter((completion) =>
+      newestCompletionOperations.get(String(completion.id))?.type !== "create_completion"
+    ).length,
   };
 }
 
