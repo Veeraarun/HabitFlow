@@ -293,24 +293,26 @@ export function HabitsProvider({ children }) {
     );
 
     try {
-      await deleteHabit(habitId);
+      const syncOperation = user
+        ? {
+            id: crypto.randomUUID(),
+            type: "delete_habit",
+            entityType: "habit",
+            entityId: String(habitId),
+            userId: user.id,
+            payload: {
+              habit: habitToDelete,
+              completions: completionsToDelete,
+              deletedAt: now,
+            },
+            createdAt: now,
+            attempts: 0,
+          }
+        : null;
 
-      if (user) {
-        await addSyncOperation({
-          id: crypto.randomUUID(),
-          type: "delete_habit",
-          entityType: "habit",
-          entityId: String(habitId),
-          userId: user.id,
-          payload: {
-            habit: habitToDelete,
-            completions: completionsToDelete,
-            deletedAt: now,
-          },
-          createdAt: now,
-          attempts: 0,
-        });
-      }
+      // Keep the local deletion and its pending cloud operation in one
+      // IndexedDB transaction so a reload cannot lose the delete intent.
+      await deleteHabit(habitId, syncOperation);
     } catch (error) {
       setHabits(previousHabits);
       setCompletions(previousCompletions);
